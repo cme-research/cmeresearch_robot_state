@@ -1,3 +1,6 @@
+// Copyright 2026 CME Research
+// SPDX-License-Identifier: GPL-3.0-only
+
 #include <rclcpp/rclcpp.hpp>
 #include <nav2_msgs/action/navigate_to_pose.hpp>
 #include <action_msgs/msg/goal_status_array.hpp>

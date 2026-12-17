@@ -1,4 +1,8 @@
-"""Driver faults reported on the stepper `state` topics.
+# Copyright 2026 CME Research
+# SPDX-License-Identifier: GPL-3.0-only
+
+"""
+Driver faults reported on the stepper `state` topics.
 
 * `disconnected` after start-up triggers an emergency stop (from idle and moving).
 * A reset waits for the faulty driver: the init-timeout backstop must not
@@ -10,6 +14,7 @@ import threading
 import time
 import unittest
 
+from cmeresearch_msgs.msg import RobotState
 import launch
 import launch_ros.actions
 import launch_testing
@@ -18,8 +23,6 @@ import pytest
 import rclpy
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
-
-from cmeresearch_msgs.msg import RobotState
 
 DRIVERS = ['/fault_test/front_left/state', '/fault_test/front_right/state']
 INIT_TIMEOUT = 2.0
@@ -113,7 +116,8 @@ class TestDriverFaults(unittest.TestCase):
 
         # Driver back -> idle.
         self.driver(0, 'initialized')
-        self.assertTrue(self.wait_for('idle'), f'not idle after reconnect, last {self.last_state()}')
+        self.assertTrue(self.wait_for('idle'),
+                        f'not idle after reconnect, last {self.last_state()}')
 
         # Disconnect while idle also stops.
         self.driver(1, 'disconnected')

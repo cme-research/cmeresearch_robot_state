@@ -1,5 +1,8 @@
-#ifndef SM_ROBOT_HPP
-#define SM_ROBOT_HPP
+// Copyright 2026 CME Research
+// SPDX-License-Identifier: GPL-3.0-only
+
+#ifndef CMERESEARCH_ROBOT_STATE__SM_ROBOT_HPP_
+#define CMERESEARCH_ROBOT_STATE__SM_ROBOT_HPP_
 
 #include <chrono>
 #include <map>
@@ -14,6 +17,8 @@
 
 namespace cmeresearch_robot_state
 {
+
+using RobotState = cmeresearch_msgs::msg::RobotState;
 
 // EVENTS
 struct EvStateFinished : sc::event<EvStateFinished> {};
@@ -110,21 +115,23 @@ struct SmRobot : public smacc2::SmaccStateMachineBase<SmRobot, StateInitializing
           const std::string prev = driver_states_[topic];
           driver_states_[topic] = msg->data;
           RCLCPP_INFO(getLogger(), "Driver [%s]: %s", topic.c_str(), msg->data.c_str());
-          if (msg->data == "low_voltage" && prev != "low_voltage") {
+          const bool became_low_voltage = msg->data == RobotState::DRIVER_LOW_VOLTAGE &&
+          prev != RobotState::DRIVER_LOW_VOLTAGE;
+          const bool lost_after_init = msg->data == RobotState::DRIVER_DISCONNECTED &&
+          prev != RobotState::DRIVER_DISCONNECTED && initialization_complete_;
+          if (became_low_voltage) {
             RCLCPP_ERROR(getLogger(), "Low voltage on [%s] — triggering emergency stop",
               topic.c_str());
-            publishState("emergency_stop");
+            publishState(RobotState::STATE_EMERGENCY_STOP);
             this->postEvent<EvEmergencyStop>();
-          } else if (msg->data == "disconnected" && prev != "disconnected" &&
-            initialization_complete_)
-          {
+          } else if (lost_after_init) {
             // A wheel driver lost its bricklet / brickd after it was ready:
             // the robot can no longer be controlled reliably. The driver itself
             // already reports 0 velocity; stop the robot until an operator
             // resets (which waits for the driver to be ready again).
             RCLCPP_ERROR(getLogger(), "Driver [%s] disconnected — triggering emergency stop",
               topic.c_str());
-            publishState("emergency_stop");
+            publishState(RobotState::STATE_EMERGENCY_STOP);
             this->postEvent<EvEmergencyStop>();
           } else {
             checkDriversAndPost();
@@ -165,7 +172,9 @@ struct SmRobot : public smacc2::SmaccStateMachineBase<SmRobot, StateInitializing
         // reports `initialized`/`idle` again (checkDriversAndPost).
         bool reported_not_ready = false;
         for (const auto & kv : driver_states_) {
-          if (!kv.second.empty() && kv.second != "initialized" && kv.second != "idle") {
+          if (!kv.second.empty() && kv.second != RobotState::DRIVER_INITIALIZED &&
+          kv.second != RobotState::DRIVER_IDLE)
+          {
             reported_not_ready = true;
           }
         }
@@ -211,13 +220,15 @@ struct SmRobot : public smacc2::SmaccStateMachineBase<SmRobot, StateInitializing
       return;
     }
     for (const auto & kv : driver_states_) {
-      if (kv.second == "error") {
+      if (kv.second == RobotState::DRIVER_ERROR) {
         RCLCPP_ERROR(getLogger(), "Driver error on [%s], staying in initializing",
             kv.first.c_str());
-        publishState("driver_error");
+        publishState(RobotState::STATE_DRIVER_ERROR);
         return;
       }
-      if (kv.second != "initialized" && kv.second != "idle") {
+      if (kv.second != RobotState::DRIVER_INITIALIZED &&
+        kv.second != RobotState::DRIVER_IDLE)
+      {
         return;
       }
     }
@@ -251,7 +262,7 @@ struct StateInitializing : public smacc2::SmaccState<StateInitializing, SmRobot>
   void onEntry()
   {
     RCLCPP_INFO(getLogger(), "Entering Initializing State — waiting for all 4 drivers");
-    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState("initializing");
+    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState(RobotState::STATE_INITIALIZING);
   }
 
   void onExit()
@@ -283,7 +294,7 @@ struct StateIdle : public smacc2::SmaccState<StateIdle, SmRobot>
   void onEntry()
   {
     RCLCPP_INFO(getLogger(), "Entering Idle State");
-    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState("idle");
+    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState(RobotState::STATE_IDLE);
   }
 
   void onExit()
@@ -308,7 +319,7 @@ struct StateMoving : public smacc2::SmaccState<StateMoving, SmRobot>
   void onEntry()
   {
     RCLCPP_INFO(getLogger(), "Entering Moving State");
-    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState("moving");
+    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState(RobotState::STATE_MOVING);
   }
 
   void onExit()
@@ -333,7 +344,7 @@ struct StateEmergencyStop : public smacc2::SmaccState<StateEmergencyStop, SmRobo
   void onEntry()
   {
     RCLCPP_ERROR(getLogger(), "EMERGENCY STOP");
-    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState("emergency_stop");
+    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState(RobotState::STATE_EMERGENCY_STOP);
   }
 
   void onExit()
@@ -351,4 +362,4 @@ struct StateEmergencyStop : public smacc2::SmaccState<StateEmergencyStop, SmRobo
 
 }  // namespace cmeresearch_robot_state
 
-#endif  // SM_ROBOT_HPP
+#endif  // CMERESEARCH_ROBOT_STATE__SM_ROBOT_HPP_

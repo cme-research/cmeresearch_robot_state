@@ -1,3 +1,6 @@
+# Copyright 2026 CME Research
+# SPDX-License-Identifier: GPL-3.0-only
+
 import threading
 import time
 import unittest
