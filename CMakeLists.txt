@@ -71,8 +71,9 @@ install(DIRECTORY launch
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  # ament_copyright knows only GPL-3.0-or-later headers; our files carry
+  # SPDX-License-Identifier: GPL-3.0-only, checked by the CI workflow.
   set(ament_cmake_copyright_FOUND TRUE)
-  set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
 
   find_package(launch_testing_ament_cmake REQUIRED)

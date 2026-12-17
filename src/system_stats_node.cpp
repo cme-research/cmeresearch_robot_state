@@ -1,8 +1,15 @@
+// Copyright 2026 CME Research
+// SPDX-License-Identifier: GPL-3.0-only
+
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
+
 #include <array>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -11,9 +18,6 @@
 #include <string>
 #include <vector>
 
-#include <sys/statvfs.h>
-#include <sys/utsname.h>
-
 #include <rclcpp/rclcpp.hpp>
 #include <cmeresearch_msgs/msg/system_stats.hpp>
 
@@ -21,7 +25,7 @@ using namespace std::chrono_literals;
 
 // ── /proc readers ───────────────────────────────────────────────────────────
 
-static bool read_sysfs_long(const std::string & path, long & out)
+static bool read_sysfs_long(const std::string & path, int64_t & out)
 {
   std::ifstream f(path);
   if (!f.is_open()) {return false;}
@@ -31,12 +35,12 @@ static bool read_sysfs_long(const std::string & path, long & out)
 
 // /proc/stat first line → (idle_jiffies, total_jiffies). idle includes iowait
 // so transient I/O waits are not counted as CPU busy.
-static bool read_cpu_jiffies(long & idle, long & total)
+static bool read_cpu_jiffies(int64_t & idle, int64_t & total)
 {
   std::ifstream f("/proc/stat");
   if (!f.is_open()) {return false;}
   std::string label;
-  std::vector<long> vals(10, 0);
+  std::vector<int64_t> vals(10, 0);
   f >> label;
   for (auto & v : vals) {
     f >> v;
@@ -49,13 +53,13 @@ static bool read_cpu_jiffies(long & idle, long & total)
   return true;
 }
 
-static bool read_meminfo(long & total_kb, long & avail_kb)
+static bool read_meminfo(int64_t & total_kb, int64_t & avail_kb)
 {
   std::ifstream f("/proc/meminfo");
   if (!f.is_open()) {return false;}
   total_kb = avail_kb = 0;
   std::string key, unit;
-  long val;
+  int64_t val;
   while (f >> key >> val) {
     f >> unit;
     if (key == "MemTotal:") {total_kb = val;}
@@ -121,7 +125,7 @@ static std::optional<uint32_t> read_throttled_bits()
 // sysfs thermal zone fallback for non-Pi hosts (Jetson, generic x86, sim).
 static std::optional<double> read_temp_sysfs()
 {
-  long millideg = 0;
+  int64_t millideg = 0;
   if (!read_sysfs_long("/sys/class/thermal/thermal_zone0/temp", millideg)) {
     return std::nullopt;
   }
@@ -238,8 +242,8 @@ public:
 private:
   rclcpp::Publisher<cmeresearch_msgs::msg::SystemStats>::SharedPtr pub_;
   rclcpp::TimerBase::SharedPtr timer_;
-  long prev_idle_ = 0;
-  long prev_total_ = 0;
+  int64_t prev_idle_ = 0;
+  int64_t prev_total_ = 0;
   double publish_rate_hz_ = 0.2;
   std::string temperature_source_ = "auto";
   std::string disk_mount_point_ = "/";
@@ -269,11 +273,11 @@ private:
     msg.header.frame_id = "robot";
 
     // CPU
-    long idle = 0, total = 0;
+    int64_t idle = 0, total = 0;
     msg.cpu_percent = std::nanf("");
     if (read_cpu_jiffies(idle, total)) {
-      const long d_idle = idle - prev_idle_;
-      const long d_total = total - prev_total_;
+      const int64_t d_idle = idle - prev_idle_;
+      const int64_t d_total = total - prev_total_;
       if (d_total > 0) {
         msg.cpu_percent = static_cast<float>(
           100.0 * (1.0 - static_cast<double>(d_idle) / d_total));
@@ -283,7 +287,7 @@ private:
     }
 
     // Memory
-    long mem_total_kb = 0, mem_avail_kb = 0;
+    int64_t mem_total_kb = 0, mem_avail_kb = 0;
     msg.memory_total_mb = 0;
     msg.memory_used_mb = 0;
     msg.memory_percent = std::nanf("");

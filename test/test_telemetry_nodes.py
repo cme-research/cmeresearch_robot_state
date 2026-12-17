@@ -1,4 +1,8 @@
-"""Launch test for the telemetry nodes the web dashboard relies on.
+# Copyright 2026 CME Research
+# SPDX-License-Identifier: GPL-3.0-only
+
+"""
+Launch test for the telemetry nodes the web dashboard relies on.
 
 * nav_status_node: Nav2 goal status/feedback -> cmeresearch_msgs/NavStatus
 * map_pose_node:   map->base_link TF        -> /robot_pose
@@ -9,17 +13,17 @@ import threading
 import time
 import unittest
 
-import launch
-import launch_ros.actions
-import launch_testing
-import launch_testing.actions
-import pytest
-import rclpy
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from builtin_interfaces.msg import Duration, Time
 from cmeresearch_msgs.msg import NavStatus, SystemStats
 from geometry_msgs.msg import PoseStamped, TransformStamped
+import launch
+import launch_ros.actions
+import launch_testing
+import launch_testing.actions
 from nav2_msgs.action import NavigateToPose
+import pytest
+import rclpy
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from tf2_ros.static_transform_broadcaster import StaticTransformBroadcaster
 
