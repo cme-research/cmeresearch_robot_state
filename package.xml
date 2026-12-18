@@ -2,10 +2,11 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>cmeresearch_robot_state</name>
-  <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="info@cme-robotics.com">cme</maintainer>
-  <license>TODO: License declaration</license>
+  <version>0.1.0</version>
+  <description>Robot state machine (SMACC2) and telemetry nodes for the CME Research AMRs:
+    robot state, map pose, Nav2 navigation status and host system stats.</description>
+  <maintainer email="info@cme-robotics.com">cmeresearch</maintainer>
+  <license>GPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
