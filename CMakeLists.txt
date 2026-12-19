@@ -11,7 +11,9 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(smacc2 REQUIRED)
 find_package(smacc2_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 find_package(action_msgs REQUIRED)
 find_package(nav2_msgs REQUIRED)
 find_package(cmeresearch_msgs REQUIRED)
@@ -29,9 +31,13 @@ target_link_libraries(sm_robot_node
 
 ament_target_dependencies(sm_robot_node
   rclcpp
+  rclcpp_action
   smacc2
   smacc2_msgs
+  nav2_msgs
+  sensor_msgs
   std_msgs
+  std_srvs
   cmeresearch_msgs
 )
 
@@ -80,6 +86,10 @@ if(BUILD_TESTING)
   add_launch_test(test/test_state_transitions.py)
   add_launch_test(test/test_driver_faults.py TIMEOUT 120)
   add_launch_test(test/test_telemetry_nodes.py TIMEOUT 120)
+  add_launch_test(test/test_estop.py TIMEOUT 120)
+
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_standstill test/test_standstill.cpp)
 endif()
 
 ament_package()
