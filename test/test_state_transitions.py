@@ -13,6 +13,7 @@ import launch_testing.actions
 import pytest
 import rclpy
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
 
@@ -55,6 +56,9 @@ class TestStateTransitions(unittest.TestCase):
             RobotState, '/robot_state',
             lambda msg: cls._on_state(msg), qos)
         cls.pub = cls.node.create_publisher(String, '/robot_cmd', 10)
+        # A reset needs standing-still wheels on /joint_states.
+        cls.joints = cls.node.create_publisher(JointState, '/joint_states', 10)
+        cls.node.create_timer(0.05, cls._publish_joints)
 
         cls.executor = rclpy.executors.SingleThreadedExecutor()
         cls.executor.add_node(cls.node)
@@ -66,6 +70,11 @@ class TestStateTransitions(unittest.TestCase):
         cls.executor.shutdown()
         cls.node.destroy_node()
         rclpy.shutdown()
+
+    @classmethod
+    def _publish_joints(cls):
+        names = ['front_left_wheel_joint', 'rear_right_wheel_joint']
+        cls.joints.publish(JointState(name=names, velocity=[0.0] * len(names)))
 
     @classmethod
     def _on_state(cls, msg):
