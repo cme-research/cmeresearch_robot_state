@@ -22,6 +22,7 @@ import launch_testing.actions
 import pytest
 import rclpy
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
 DRIVERS = ['/fault_test/front_left/state', '/fault_test/front_right/state']
@@ -57,6 +58,9 @@ class TestDriverFaults(unittest.TestCase):
             QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE))
         cls.cmd = cls.node.create_publisher(String, '/robot_cmd', 10)
+        # A reset needs standing-still wheels on /joint_states.
+        cls.joints = cls.node.create_publisher(JointState, '/joint_states', 10)
+        cls.node.create_timer(0.05, cls._publish_joints)
         cls.driver_pubs = {t: cls.node.create_publisher(String, t, LATCHED) for t in DRIVERS}
         cls.executor = rclpy.executors.SingleThreadedExecutor()
         cls.executor.add_node(cls.node)
@@ -68,6 +72,11 @@ class TestDriverFaults(unittest.TestCase):
         cls.executor.shutdown()
         cls.node.destroy_node()
         rclpy.shutdown()
+
+    @classmethod
+    def _publish_joints(cls):
+        names = ['front_left_wheel_joint', 'rear_right_wheel_joint']
+        cls.joints.publish(JointState(name=names, velocity=[0.0] * len(names)))
 
     @classmethod
     def _on_state(cls, msg):
@@ -122,3 +131,28 @@ class TestDriverFaults(unittest.TestCase):
         # Disconnect while idle also stops.
         self.driver(1, 'disconnected')
         self.assertTrue(self.wait_for('emergency_stop'))
+
+    def test_estop_while_initializing(self):
+        # Runs after the test above, which ends in emergency_stop with
+        # driver 1 disconnected.
+        self.assertTrue(self.wait_for('emergency_stop'))
+        self.command('reset')
+        self.assertTrue(self.wait_for('initializing'))
+
+        # The e-stop is allowed while waiting for the drivers ...
+        self.command('emergency_stop')
+        self.assertTrue(self.wait_for('emergency_stop'),
+                        f'no e-stop from initializing, last {self.last_state()}')
+        # ... and neither the init timeout, a driver error nor the driver
+        # coming back leaves it: only a reset does.
+        self.driver(1, 'error')
+        time.sleep(INIT_TIMEOUT + 1.0)
+        self.driver(1, 'initialized')
+        time.sleep(1.0)
+        self.assertEqual(self.last_state(), 'emergency_stop')
+
+        # All drivers are ready: idle right after the reset, not only when the
+        # init timeout forgives them.
+        self.command('reset')
+        self.assertTrue(self.wait_for('idle', timeout=INIT_TIMEOUT / 2),
+                        f'not idle right after reset, last {self.last_state()}')

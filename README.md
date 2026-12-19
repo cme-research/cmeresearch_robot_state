@@ -63,10 +63,10 @@ in `include/cmeresearch_robot_state/sm_robot.hpp`; the entry point in
 
 | State | Entry side-effect | Exit trigger(s) |
 |---|---|---|
-| `Initializing` | publishes `state="initializing"`; waits for every configured driver topic to publish `"initialized"` or `"idle"`, or for `init_timeout_sec` to elapse | `EvStateFinished` → `Idle` |
+| `Initializing` | publishes `state="initializing"`; waits for every configured driver topic to publish `"initialized"` or `"idle"`, or for `init_timeout_sec` to elapse | `EvStateFinished` → `Idle`, `EvEmergencyStop` → `EmergencyStop` |
 | `Idle` | publishes `state="idle"` | `EvMissionStart` → `Moving`, `EvEmergencyStop` → `EmergencyStop` |
 | `Moving` | publishes `state="moving"` | `EvStateFinished` → `Idle`, `EvEmergencyStop` → `EmergencyStop` |
-| `EmergencyStop` | publishes `state="emergency_stop"` (also logs `RCLCPP_ERROR`) | `EvReset` → `Initializing` |
+| `EmergencyStop` | publishes `state="emergency_stop"` and `/hardware/e_stop = true`, cancels all Nav2 goals | `EvReset` → `Initializing` (only when standing still) |
 
 ### Events
 
@@ -74,8 +74,8 @@ in `include/cmeresearch_robot_state/sm_robot.hpp`; the entry point in
 |---|---|---|
 | `EvStateFinished` | internal | All configured drivers reported ready, OR the init-timeout fired |
 | `EvMissionStart` | `/robot_cmd` `String` | `data == "start_mission"` |
-| `EvEmergencyStop` | `/robot_cmd` `String` OR a driver topic | `data == "emergency_stop"`, OR any driver topic publishes `"low_voltage"` (rising-edge only) |
-| `EvReset` | `/robot_cmd` `String` | `data == "reset"` |
+| `EvEmergencyStop` | `/robot_cmd` `String`, `/hardware/e_stop_trigger`, OR a driver topic | `data == "emergency_stop"`, a trigger call, OR any driver topic publishes `"low_voltage"` (rising edge) or `"disconnected"` after start-up |
+| `EvReset` | `/robot_cmd` `String` or `/hardware/e_stop_reset` | `data == "reset"` or a reset call, only while in `EmergencyStop` and standing still |
 
 ### Driver readiness gating
 
@@ -123,19 +123,54 @@ namespace used on a given robot.
 subscriber (e.g. the webapp re-connecting after a network blip) immediately
 sees the most recent state instead of waiting for the next transition.
 
+### Software e-stop, heartbeat and reset
+
+**This is a software stop.** It supplements a hardware emergency stop and is
+not a safety function in the sense of EN ISO 13849: it only works while this
+node, DDS and the drivers work.
+
+- **Heartbeat:** `/robot_state` and `/hardware/e_stop` are republished every
+  200 ms (`header.stamp` = now). The stepper drivers stop when they hear
+  nothing for 1 s; consumers should use the receive time, not the stamp.
+- **`/hardware/e_stop`** (`std_msgs/Bool`, reliable + transient_local, depth
+  1): `true` while the state is `emergency_stop`. twist_mux uses it as a lock
+  (priority 255), joy2twist shows it.
+- **Entering the e-stop** (`/robot_cmd "emergency_stop"`,
+  `/hardware/e_stop_trigger`, driver fault) publishes `emergency_stop`
+  immediately, then lets SMACC transition. On entry all goals of
+  `/navigate_to_pose` and `/navigate_through_poses` are cancelled
+  (`async_cancel_all_goals`; absent servers are skipped), so the robot does
+  not resume the old goal after a reset.
+- **Reset** (`/hardware/e_stop_reset` or `/robot_cmd "reset"`) is refused
+  unless the robot is in `emergency_stop` and standing still: the latest
+  `/joint_states` message containing wheel joints (`*_wheel_joint`) is younger
+  than `standstill_max_age` and every wheel joint has
+  |velocity| < `standstill_velocity`. Without such a message the reset is
+  refused. The service answers `success=false` with the reason; a refused
+  `/robot_cmd` reset is logged at WARN.
+
 ### Parameters
 
 | Name | Type | Default | Purpose |
 |---|---|---|---|
 | `driver_topics` | `string[]` | 4 × `/cmexa_base/<wheel>/state` | Driver state topics the SM listens to for readiness gating |
 | `init_timeout_sec` | `double` | 30.0 | Hard cap on the Initializing wait. `0` disables. |
+| `standstill_velocity` | `double` | 0.05 | Absolute wheel velocity (rad/s) below which a wheel counts as standing still |
+| `standstill_max_age` | `double` | 0.5 | Maximum age (s, receive time) of `/joint_states` for the stand-still check |
+| `cancel_nav_goals` | `bool` | true | Cancel all Nav2 navigate goals when entering the e-stop |
 
-### Subscribed topics
+### Topics, services, actions
 
-| Topic | Type | Purpose |
-|---|---|---|
-| `/robot_cmd` | `std_msgs/String` | High-level operator commands: `start_mission`, `emergency_stop`, `reset` |
-| `<driver_topics[i]>` | `std_msgs/String` (transient_local QoS) | Per-driver lifecycle: `initialized`, `idle`, `error`, `low_voltage`, … |
+| Name | Type | Direction | Purpose |
+|---|---|---|---|
+| `/robot_state` | `cmeresearch_msgs/RobotState` | pub (transient_local) | Current state, every transition + every 200 ms |
+| `/hardware/e_stop` | `std_msgs/Bool` | pub (transient_local) | E-stop lock, every transition + every 200 ms |
+| `/robot_cmd` | `std_msgs/String` | sub | High-level operator commands: `start_mission`, `emergency_stop`, `reset` |
+| `/joint_states` | `sensor_msgs/JointState` | sub (SensorDataQoS) | Wheel velocities for the stand-still check |
+| `<driver_topics[i]>` | `std_msgs/String` | sub (transient_local) | Per-driver lifecycle: `initialized`, `idle`, `error`, `low_voltage`, … |
+| `/hardware/e_stop_trigger` | `std_srvs/Trigger` | service | Enter the e-stop (always allowed, idempotent) |
+| `/hardware/e_stop_reset` | `std_srvs/Trigger` | service | Leave the e-stop (refused unless standing still) |
+| `/navigate_to_pose`, `/navigate_through_poses` | `nav2_msgs` actions | client | Cancel all goals on e-stop |
 
 ---
 
@@ -320,7 +355,15 @@ that boots `sm_robot_node` with `driver_topics: []` (so it short-circuits to
    `state == emergency_stop`.
 4. `test_04_reset_from_emergency_stop` — `/robot_cmd "reset"` → back to
    `idle` (via a fresh `Initializing` pass; the fixture's empty
-   `driver_topics` makes that pass instant).
+   `driver_topics` makes that pass instant). The fixture publishes
+   standing-still `/joint_states` so the reset is allowed.
+
+`test/test_estop.py` covers the software e-stop: heartbeat rate, the
+`/hardware/e_stop` lock, trigger/reset services, reset refused while wheels
+move or `/joint_states` is stale, and the Nav2 cancel (a fake
+`/navigate_to_pose` server receives the cancel request).
+`test/test_standstill.cpp` (gtest) tests the pure stand-still check in
+`standstill.hpp`. Run node tests with a free `ROS_DOMAIN_ID`.
 
 ### CI
 
@@ -352,6 +395,7 @@ For production use, prefer the corresponding `cmeresearch_bringup` /
 ```
 include/cmeresearch_robot_state/
   sm_robot.hpp                 # SMACC2 state machine (states, events, SmRobot)
+  standstill.hpp               # pure stand-still check for the e-stop reset
 src/
   sm_robot_node.cpp            # main() — smacc2::run<SmRobot>()
   nav_status_node.cpp          # Nav2 action-status adapter
@@ -360,6 +404,9 @@ launch/
   sm_robot.launch.py           # Standalone launch of all three nodes
 test/
   test_state_transitions.py    # launch_testing fixture exercising the SM
+  test_driver_faults.py        # driver disconnect -> e-stop, reset waits for driver
+  test_estop.py                # heartbeat, e-stop lock, services, stand-still, Nav2 cancel
+  test_standstill.cpp          # gtest for standstill.hpp
 CMakeLists.txt                 # 3 ament executables, install + launch + tests
 package.xml                    # ament_cmake, smacc2, cmeresearch_msgs, …
 .ci.repos                      # pulls cmeresearch_msgs for CI
