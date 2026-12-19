@@ -251,7 +251,7 @@ struct SmRobot : public smacc2::SmaccStateMachineBase<SmRobot, StateInitializing
 
   // Reset the readiness latch, arm the timer, and immediately try to
   // transition out. Called both from `onInitialize` (first entry) and
-  // from `StateInitializing::runtimeConfigure` (re-entry after reset).
+  // from `StateInitializing::onEntry` (every entry, also after a reset).
   void beginInitialization()
   {
     initialization_complete_ = false;
@@ -505,7 +505,17 @@ struct StateInitializing : public smacc2::SmaccState<StateInitializing, SmRobot>
   void onEntry()
   {
     RCLCPP_INFO(getLogger(), "Entering Initializing State — waiting for all 4 drivers");
-    dynamic_cast<SmRobot &>(this->getStateMachine()).publishState(RobotState::STATE_INITIALIZING);
+    auto & sm = dynamic_cast<SmRobot &>(this->getStateMachine());
+    sm.publishState(RobotState::STATE_INITIALIZING);
+    // Re-arm the timeout backstop and reset the readiness latch on every
+    // entry. Without this the Initializing state is one-shot — on a
+    // reset->Initializing re-entry, `initialization_complete_` stays
+    // `true`, `checkDriversAndPost` returns immediately, and no
+    // EvStateFinished ever fires (test_04_reset_from_emergency_stop).
+    // Only after publishState: before it the current state is still
+    // emergency_stop, checkDriversAndPost ignores ready drivers then, and
+    // the robot would wait for the init timeout instead of going idle.
+    sm.beginInitialization();
   }
 
   void onExit()
@@ -520,15 +530,7 @@ struct StateInitializing : public smacc2::SmaccState<StateInitializing, SmRobot>
   > reactions;
 
   static void staticConfigure() {}
-  void runtimeConfigure()
-  {
-    // Re-arm the timeout backstop and reset the readiness latch on every
-    // entry. Without this the Initializing state is one-shot — on a
-    // reset->Initializing re-entry, `initialization_complete_` stays
-    // `true`, `checkDriversAndPost` returns immediately, and no
-    // EvStateFinished ever fires (test_04_reset_from_emergency_stop).
-    dynamic_cast<SmRobot &>(this->getStateMachine()).beginInitialization();
-  }
+  void runtimeConfigure() {}
 };
 
 // IDLE STATE

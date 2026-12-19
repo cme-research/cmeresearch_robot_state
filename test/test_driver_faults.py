@@ -151,5 +151,8 @@ class TestDriverFaults(unittest.TestCase):
         time.sleep(1.0)
         self.assertEqual(self.last_state(), 'emergency_stop')
 
+        # All drivers are ready: idle right after the reset, not only when the
+        # init timeout forgives them.
         self.command('reset')
-        self.assertTrue(self.wait_for('idle'), f'not idle after reset, last {self.last_state()}')
+        self.assertTrue(self.wait_for('idle', timeout=INIT_TIMEOUT / 2),
+                        f'not idle right after reset, last {self.last_state()}')
